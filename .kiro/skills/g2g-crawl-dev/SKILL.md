@@ -142,6 +142,6 @@ Linux 独立监控进程读取 /proc 和系统负载，默认每10秒通过内�
 
 ## 收货保底价通知
 
-收货快照、任务版本与crawl_notify同事务提交，共用通知领取/重试/目标租约，消费按task_type分流。收货按通知版本及id升序取前10条；满10条取第3至8条，不满10条取全部。PHP先将Y=sum(line_total)/sum(stock)舍入7位，再以该Y计算A=Y/(0.830832*usd_cny_rate)并舍入6位。汇率直接读取admin_config，空快照或无效金额/库存/汇率报错重试。按收货任务产品关联price_strategy_product，锁策略行后写独立purchase_floor_price，purchase_floor_data JSON保存原始A/Y/R/calculated_at（秒级时间）。DD373永恒之塔2及国际服由PHP按收货URL游戏短码识别，另保存price_multiplier=100；后台展示A/Y/保底价及手动按利润同步最低价时应用该倍率，Python原始单价、库存、金额不变。其他游戏及旧无倍率结果默认1倍，旧结果在下一次收货通知成功消费后更新；详细规格由后台docs/dd373-aion2-purchase-price.md维护。purchase_floor_notify_id防止旧通知或重复通知覆盖；策略绑定多个产品时采用通知ID最新的计算结果。收货通知本身不改策略最低价或调用平台，手动同步最低价后由后续策略执行使用。后台迁移sql/alter_price_strategy_add_purchase_floor.sql后先部署PHP消费者再部署Python通知生产。
+收货快照、任务版本与crawl_notify同事务提交，共用通知领取/重试/目标租约，消费按task_type分流。收货按通知版本及id升序取前10条；满10条取第3至8条，不满10条取全部。PHP先将Y=sum(line_total)/sum(stock)舍入7位，再以该Y计算A=Y/(0.903792*usd_cny_rate)并舍入6位。汇率直接读取admin_config，空快照或无效金额/库存/汇率报错重试。按收货任务产品关联price_strategy_product，锁策略行后写独立purchase_floor_price，purchase_floor_data JSON保存原始A/Y/R/calculated_at（秒级时间）。DD373永恒之塔2及国际服由PHP按收货URL游戏短码识别，另保存price_multiplier=100；后台展示A/Y/保底价及手动按利润同步最低价时应用该倍率，Python原始单价、库存、金额不变。其他游戏及旧无倍率结果默认1倍，旧结果在下一次收货通知成功消费后更新；详细规格由后台docs/dd373-aion2-purchase-price.md维护。purchase_floor_notify_id防止旧通知或重复通知覆盖；策略绑定多个产品时采用通知ID最新的计算结果。收货通知本身不改策略最低价或调用平台，手动同步最低价后由后续策略执行使用。后台迁移sql/alter_price_strategy_add_purchase_floor.sql后先部署PHP消费者再部署Python通知生产。
 
 - 当前任务用途统一为1竞品（默认）/2收货，通知分流、策略筛选及Python锁行条件一致；升级必须暂停全部生产者/消费者，旧0/1数据只执行一次sql/migrate_task_type_1_2.sql后整体发布再恢复。收货limit至少10，旧小于10配置迁移为10；接口实际不足10仍用全部返回记录计算。
