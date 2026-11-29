@@ -41,6 +41,10 @@
 
 ## 自动维护 hook
 
+涉及关联后台 `/Users/qiaoyuan/www/php/base_admin` 的常驻 `php think price:strategy:consume` 时，按本次实际改动、最终源码及本次提交核对调用链。若改变其入口、直接或间接使用的 service/model、共享启动代码、启动时加载的配置/依赖或进程配置，最终回复必须提醒服务器更新代码后执行 `supervisorctl restart price-strategy`，再用 `supervisorctl status price-strategy` 确认 RUNNING；收货计算变化需等下一轮采集/消费更新结果。提交后diff为空也不能漏提醒。仅Python、前端、Controller、文档、测试、skill/hook、注释/格式或消费者未用代码的变化，不要求重启此PHP进程；每轮读取的数据库数据变化也不因此要求重启。此规则只提醒，不授权自动部署或重启；只有实际核实后才能说已重启。
+
 [.kiro/hooks/sync-crawl-skills.json](.kiro/hooks/sync-crawl-skills.json) 按 Kiro IDE 1.x / CLI V3 的 hook 格式配置 `PostFileCreate`、`PostFileSave`、`PostFileDelete`，在代理改动相关源码后提示同步 skill。匹配范围排除 skill、hook、AGENTS.md、日志、会话及虚拟环境，避免递归。
 
 这是 Kiro 的会话事件配置，不是后台文件监视器，也不是 CodeBuddy 的原生 hook。项目另有 `.codex/hooks.json`，在 Codex 收到用户请求时提醒核对并同步 skill；钩子需要 Codex 启用并信任后才运行，提醒不能替代最终源码检查。人工编辑、外部脚本或其他 IDE 的改动不能假定触发这些 hook，后续任务应结合 diff 补齐规范。
+
+该 Codex 钩子同时提醒核对关联 PHP 消费者的重启需要；定义更新后需重新信任。即使钩子未运行，也须遵守本文件的最终交付提醒。

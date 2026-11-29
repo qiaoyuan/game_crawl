@@ -9,6 +9,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rtk proxy python3 -c 'import json; print(json.dumps({'\"'\"'hookSpecificOutput'\"'\"': {'\"'\"'hookEventName'\"'\"': '\"'\"'UserPromptSubmit'\"'\"', '\"'\"'additionalContext'\"'\"': '\"'\"'完成本次任务前，核对实际改动、最终源码及本次提交是否影响后台常驻 php think price:strategy:consume：包括入口/父类、直接或间接 service/model、共享启动代码、启动时加载的配置/依赖或进程配置。若影响，最终回复必须提醒服务器更新代码后执行 supervisorctl restart price-strategy，并用 supervisorctl status price-strategy 确认 RUNNING；收货计算相关变化需等待下一轮采集/消费。提交后工作区为空不能省略核对。仅前端、Controller、Python、文档、测试、skill/hook、注释/格式、消费者未用代码，或每轮读取的数据库数据变化，不要求重启此PHP进程。本规则只提醒，不自动部署或重启，不在未实际核实前声称已重启。遵守项目 AGENTS.md。'\"'\"'}}, ensure_ascii=False))'",
+            "timeout": 5,
+            "statusMessage": "核对常驻PHP重启提醒"
+          }
+        ]
       }
     ]
   }
