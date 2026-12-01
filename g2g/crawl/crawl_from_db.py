@@ -1527,7 +1527,7 @@ async def crawl_target(session, idx, target, total):
     used_g2g_page = False
     try:
         if task_type == "2":
-            limit = target.get("limit", 10)
+            limit = target.get("limit", 20)
             if isinstance(limit, str) and limit.isascii() and limit.isdecimal():
                 limit = int(limit)
             if type(limit) is not int or limit < 10:
@@ -1536,7 +1536,9 @@ async def crawl_target(session, idx, target, total):
             crawl_started_at = datetime.fromtimestamp(started_wall).replace(microsecond=0)
             with timed_stage("DD373 收货报价"):
                 items = await dd373.scrape_purchase_offers(url, route_cache=session.dd373_routes, limit=limit)
-            version = db.save_purchase_snapshot(target, items, crawl_started_at)
+            route = session.dd373_routes.get(url)
+            region = route[1] if route else ""
+            version = db.save_purchase_snapshot(target, items, crawl_started_at, region=region)
             target["version"] = version  # 短间隔任务可能在下一次元数据刷新前再次执行。
             print(f"  -> 收货快照完成: version={version}，新增 {len(items)} 条，"
                   f"耗时 {perf_counter() - target_started:.2f} 秒", flush=True)

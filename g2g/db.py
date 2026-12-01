@@ -1,5 +1,7 @@
 """数据库操作"""
 
+import json
+
 import pymysql
 from datetime import datetime
 from g2g import config
@@ -94,7 +96,7 @@ def increment_version(target_id: int) -> int:
         conn.close()
 
 
-def save_purchase_snapshot(target: dict, items: list, started_at: datetime) -> int:
+def save_purchase_snapshot(target: dict, items: list, started_at: datetime, region: str = "") -> int:
     """原子保存收货快照。抓取期间任务已变更或其他 worker 已保存时放弃本批。"""
     previous_version = int(target.get("version") or 0)
     version = previous_version + 1
@@ -137,9 +139,21 @@ def save_purchase_snapshot(target: dict, items: list, started_at: datetime) -> i
                       item["price"], "CNY", item.get("offer_url") or "", now)
                      for item in items],
                 )
+            market = {
+                "url": target["url"],
+                "product_id": product_id,
+                "category": target.get("category") or "",
+                "region": region or (items[0]["region"] if items else ""),
+                "interval": int(target.get("crawl_interval") or 30),
+                "sampled_at": started_at.strftime("%Y-%m-%d %H:%M:%S"),
+            }
             cur.execute(
-                "INSERT INTO crawl_notify (crawl_target_id, version, crawled_count, status, crawled_at, created_at, updated_at) VALUES (%s,%s,%s,0,NOW(),NOW(),NOW())",
-                (target_id, version, len(items)),
+                """
+                INSERT INTO crawl_notify
+                    (crawl_target_id, version, crawled_count, purchase_market, purchase_sampled_at, status, crawled_at, created_at, updated_at)
+                VALUES (%s,%s,%s,%s,%s,0,NOW(),NOW(),NOW())
+                """,
+                (target_id, version, len(items), json.dumps(market, ensure_ascii=False), started_at),
             )
         conn.commit()
         return version

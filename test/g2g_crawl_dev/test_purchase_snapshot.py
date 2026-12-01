@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import unittest
 from datetime import datetime
 from decimal import Decimal
@@ -51,9 +52,9 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
                 target = dict(purchase_target(), task_type=task_type)
                 saved, failed, wall, _ = await crawl_from_db.crawl_target(self.session, 0, target, 1)
                 self.assertEqual((saved, failed, target["version"]), (1, False, 8))
-                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=10)
+                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=20)
                 self.database.save_purchase_snapshot.assert_called_with(
-                    target, self.source.return_value, datetime.fromtimestamp(wall).replace(microsecond=0),
+                    target, self.source.return_value, datetime.fromtimestamp(wall).replace(microsecond=0), region="",
                 )
                 self.assertIn("task_type=2（收货）", self.output.getvalue())
 
@@ -118,7 +119,7 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, (0, True, None, None))
         self.assertIn("task_type=2（收货）", self.output.getvalue())
         self.assertIn("DD373 普通商品列表原始链接", self.output.getvalue())
-        self.source.assert_awaited_once_with(target["url"], route_cache=self.session.dd373_routes, limit=10)
+        self.source.assert_awaited_once_with(target["url"], route_cache=self.session.dd373_routes, limit=20)
         request.assert_not_awaited()
         self.database.save_purchase_snapshot.assert_not_called()
 
@@ -154,11 +155,17 @@ class PurchaseTransactionTests(unittest.TestCase):
         self.addCleanup(connection_patch.stop)
 
     def test_confirmed_empty_snapshot_updates_version_without_inserting_rows(self):
-        version = db.save_purchase_snapshot(purchase_target(), [], datetime.now())
+        started = datetime(2026, 12, 1, 11, 15, 30)
+        version = db.save_purchase_snapshot(purchase_target(), [], started, region="欧服/魔族/测试服")
         self.assertEqual(version, 8)
         lock, update, notify = self.cursor.execute.call_args_list
         self.assertIn("INSERT INTO crawl_notify", notify.args[0])
-        self.assertEqual(notify.args[1], (8, 8, 0))
+        self.assertEqual(notify.args[1][:3], (8, 8, 0))
+        self.assertEqual(json.loads(notify.args[1][3]), {
+            "url": purchase_target()["url"], "product_id": 13, "category": "物品",
+            "region": "欧服/魔族/测试服", "interval": 30, "sampled_at": "2026-12-01 11:15:30",
+        })
+        self.assertEqual(notify.args[1][4], started)
         self.assertIn("FOR UPDATE", lock.args[0])
         self.assertIn("UPDATE crawl_target SET version", update.args[0])
         self.cursor.executemany.assert_not_called()
