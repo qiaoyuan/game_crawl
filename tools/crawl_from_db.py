@@ -748,6 +748,14 @@ def verify_coin_search_scope(payload, params, limit):
 ELD_API_FETCH_SIZE = 150
 
 
+def eldorado_rating(order_info):
+    for field in ("reviewScore", "feedbackScore"):
+        score = number(order_info.get(field))
+        if score is not None and 0 <= score <= 100:
+            return f"{score:.2f}"
+    return None
+
+
 def sort_eldorado_prices(items):
     """按真实 USD 单价数值稳定升序；无效报价不能当作最低价入库。"""
     def price_key(item):
@@ -932,12 +940,6 @@ async def scrape_eldorado_api(request, url: str) -> list | None:
                 )
                 title_parts = [offer.get("gameCategoryTitle"), trade_name]
 
-                score = order_info.get("feedbackScore")
-                try:
-                    rating = f"{float(score):.2f}" if score is not None else None
-                except (TypeError, ValueError):
-                    rating = None
-
                 seller_url = (
                     f"https://www.eldorado.gg/users/{quote(username, safe='')}/shop/Currency"
                     if username else None
@@ -964,7 +966,7 @@ async def scrape_eldorado_api(request, url: str) -> list | None:
                         if min_quantity is not None else None
                     ),
                     "delivery_time": delivery_text,
-                    "rating": rating,
+                    "rating": eldorado_rating(order_info),
                     "unit": unit,
                     "review_count": order_info.get("ratingCount"),
                     "offer_id": offer_id or None,
