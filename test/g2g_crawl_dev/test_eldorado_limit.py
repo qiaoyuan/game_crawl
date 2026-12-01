@@ -7,6 +7,30 @@ from g2g import config
 
 
 class EldoradoFirstPageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_api_rating_prefers_valid_review_score_and_accepts_legacy_feedback_score(self):
+        cases = [
+            ({"reviewScore": 99.46378}, "99.46"),
+            ({"reviewScore": 0, "feedbackScore": 100}, "0.00"),
+            ({"feedbackScore": "98.75"}, "98.75"),
+            ({"reviewScore": None, "feedbackScore": 100}, "100.00"),
+            ({"reviewScore": 101, "feedbackScore": 98}, "98.00"),
+            ({"reviewScore": "bad", "feedbackScore": 97}, "97.00"),
+            ({"reviewScore": True, "feedbackScore": "NaN"}, None),
+            ({}, None),
+        ]
+        response = MagicMock(ok=True, status=200)
+        response.dispose = AsyncMock()
+        response.json = AsyncMock(return_value={"results": [
+            {"offer": {"id": str(i), "pricePerUnitInUSD": {"amount": i + 1}},
+             "userOrderInfo": info} for i, (info, _) in enumerate(cases)
+        ]})
+        page = MagicMock()
+        page.request.get = AsyncMock(return_value=response)
+        with patch.object(config, "ELD_OFFER_PAGE_SIZE", len(cases)), patch.object(config, "CRAWL_EXCLUDE_STORES", ""):
+            rows = await scrape_eldorado_page(page, "https://www.eldorado.gg/currency/g/360")
+        self.assertEqual([row["rating"] for row in rows], [expected for _, expected in cases])
+        page.goto.assert_not_called()
+
     async def test_api_requests_150_then_selects_lowest_eight(self):
         page = MagicMock()
         records = [{"offer": {"id": str(i), "pricePerUnitInUSD": {"amount": 150 - i}},
