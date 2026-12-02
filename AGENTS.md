@@ -41,7 +41,9 @@
 
 ## 自动维护 hook
 
-涉及关联后台 `/Users/qiaoyuan/www/php/base_admin` 的常驻 `php think price:strategy:consume` 时，按本次实际改动、最终源码及本次提交核对调用链。若改变其入口、直接或间接使用的 service/model、共享启动代码、启动时加载的配置/依赖或进程配置，最终回复必须提醒服务器更新代码后执行 `supervisorctl restart price-strategy`，再用 `supervisorctl status price-strategy` 确认 RUNNING；收货计算变化需等下一轮采集/消费更新结果。提交后diff为空也不能漏提醒。仅Python、前端、Controller、文档、测试、skill/hook、注释/格式或消费者未用代码的变化，不要求重启此PHP进程；每轮读取的数据库数据变化也不因此要求重启。此规则只提醒，不授权自动部署或重启；只有实际核实后才能说已重启。
+用户确认两台独立服务器分别部署 org 和 master。org 使用 `price-strategy`：更新后执行 `supervisorctl restart price-strategy`、`supervisorctl status price-strategy`。master 使用 `price_strategy_worker` 组：更新后执行 `supervisorctl restart 'price_strategy_worker:*'`、`supervisorctl status`，确认 `price_strategy_worker:price_strategy_worker_00` 和 `price_strategy_worker:price_strategy_worker_01` 均为 RUNNING。只修改一个分支时给对应服务器命令；两分支都修改时分别标注并给出两组命令，不能仅依据当前检出分支判断，不得把 org 名称用于 master。
+
+依据本次实际改动、最终源码及本次提交核对消费者调用链；影响常驻 PHP 消费者入口、直接/间接 service/model、共享启动代码、启动配置/依赖或进程配置时，最终回复必须按上述分支对应关系提醒重启。提交后diff为空也不能漏提醒。收货计算变化等待下一轮采集/消费；其他改价变化在后续策略执行生效。仅Python、前端、Controller、文档、测试、skill/hook、注释/格式、消费者未用代码或每轮重新读取的数据库数据修改不要求重启。本规则只提醒，不授权自动部署或重启，不在实际核实前声称已重启。
 
 [.kiro/hooks/sync-crawl-skills.json](.kiro/hooks/sync-crawl-skills.json) 按 Kiro IDE 1.x / CLI V3 的 hook 格式配置 `PostFileCreate`、`PostFileSave`、`PostFileDelete`，在代理改动相关源码后提示同步 skill。匹配范围排除 skill、hook、AGENTS.md、日志、会话及虚拟环境，避免递归。
 

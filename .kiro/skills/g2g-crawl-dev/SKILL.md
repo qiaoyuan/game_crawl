@@ -143,7 +143,9 @@ Linux 独立监控进程读取 /proc 和系统负载，默认每10秒通过内�
 
 ## 收货保底价通知
 
-关联后台常驻消费者的 Supervisor 名称已由用户确认为 `price-strategy`。跨项目修改影响该消费者的PHP代码、依赖或启动配置时，交付必须提醒服务器更新后执行 `supervisorctl restart price-strategy`，再用 `supervisorctl status price-strategy` 确认 RUNNING；收货计算等下一轮采集/消费更新。项目AGENTS.md及Codex钩子提醒核对本次完整改动（包括已提交部分），不能只看剩余diff。纯Python、前端、文档、测试或数据库中每轮重新读取的值变化，不要求重启该PHP进程。这里只提醒，不自动部署或重启。
+用户确认两台独立服务器分别部署 org 和 master。org 使用 `price-strategy`：更新后执行 `supervisorctl restart price-strategy`、`supervisorctl status price-strategy`。master 使用 `price_strategy_worker` 组：更新后执行 `supervisorctl restart 'price_strategy_worker:*'`、`supervisorctl status`，确认 `price_strategy_worker:price_strategy_worker_00` 和 `price_strategy_worker:price_strategy_worker_01` 均为 RUNNING。只修改一个分支时给对应服务器命令；两分支都修改时分别标注并给出两组命令，不能仅依据当前检出分支判断，不得把 org 名称用于 master。
+
+依据本次实际改动、最终源码及本次提交核对消费者调用链；影响常驻 PHP 消费者入口、直接/间接 service/model、共享启动代码、启动配置/依赖或进程配置时，最终回复必须按上述分支对应关系提醒重启。提交后diff为空也不能漏提醒。收货计算变化等待下一轮采集/消费；其他改价变化在后续策略执行生效。仅Python、前端、Controller、文档、测试、skill/hook、注释/格式、消费者未用代码或每轮重新读取的数据库数据修改不要求重启。本规则只提醒，不授权自动部署或重启，不在实际核实前声称已重启。
 
 收货快照、任务版本与crawl_notify同事务提交，共用通知领取/重试/目标租约，消费按task_type分流。收货按通知版本及id升序取前10条；满10条取第3至8条，不满10条取全部。PHP先将Y=sum(line_total)/sum(stock)舍入7位，再以该Y计算A=Y/(0.903792*usd_cny_rate)并舍入6位。汇率直接读取admin_config，空快照或无效金额/库存/汇率报错重试。按收货任务产品关联price_strategy_product，锁策略行后写独立purchase_floor_price，purchase_floor_data JSON保存原始A/Y/R/calculated_at（秒级时间）。DD373永恒之塔2及国际服由PHP按收货URL游戏短码识别，另保存price_multiplier=100；后台展示A/Y/保底价及自动/手动同步最低价时应用该倍率，Python原始单价、库存、金额不变。其他游戏及旧无倍率结果默认1倍，旧结果在下一次收货通知成功消费后更新；详细规格由后台docs/dd373-aion2-purchase-price.md维护。purchase_floor_notify_id防止旧通知或重复通知覆盖；策略绑定多个产品时采用通知ID最新的计算结果。PHP收货消费在同一事务、策略行锁内，将关联的全部未删除策略最低价自动更新为 round(原始A × 结果倍率 × 1.05, 6)，与保底价、计算依据及通知ID一并保存；保留其他策略设置，自动与手动入口共用后台 PriceStrategyService::withMinimumPrice。固定5%不读取或改写 purchase_config.profit_rate，该配置仍只作手动同步默认值。重复/旧通知连同最低价一起跳过，下一条较新通知会覆盖手工调整的最低价。最低价无效或任一关联策略保存失败时整轮回滚，由通知重试；只保存本地配置，不立即调用平台，后续竞品策略执行读取新最低价。离线回归在后台 test/game_worker_convention/PurchaseFloorAutoSyncTest.php。后台迁移sql/alter_price_strategy_add_purchase_floor.sql后先部署PHP消费者再部署Python通知生产。
 
