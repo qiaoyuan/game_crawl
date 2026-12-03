@@ -1,5 +1,7 @@
 """数据库操作"""
 
+import json
+
 import pymysql
 from datetime import datetime
 from g2g import config
@@ -90,6 +92,74 @@ def increment_version(target_id: int) -> int:
             row = cur.fetchone()
         conn.commit()
         return int(row["version"]) if row else 1
+    finally:
+        conn.close()
+
+
+def save_purchase_snapshot(target: dict, items: list, started_at: datetime, region: str = "") -> int:
+    """原子保存收货快照。抓取期间任务已变更或其他 worker 已保存时放弃本批。"""
+    previous_version = int(target.get("version") or 0)
+    version = previous_version + 1
+    target_id = target["id"]
+    product_id = target["game_product_id"]
+    now = datetime.now()
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM crawl_target
+                WHERE id = %s AND COALESCE(version, 0) = %s AND task_type = 2
+                  AND game_product_id = %s AND BINARY url = %s AND crawl_server = %s
+                  AND status = 1 AND deleted_at IS NULL
+                FOR UPDATE
+                """,
+                (target_id, previous_version, product_id, target["url"], config.CRAWL_SERVER),
+            )
+            # 旧表没有 limit。锁定后读当前值，避免期间加列或调整上限时提交旧快照。
+            current = cur.fetchone()
+            if current is None or int(current.get("limit", 0)) != int(target.get("limit", 0)):
+                raise RuntimeError("收货任务配置或版本已变更，丢弃本轮结果")
+            cur.execute("UPDATE crawl_target SET version = %s, last_crawl_at = %s WHERE id = %s",
+                        (version, started_at, target_id))
+            if items:
+                cur.executemany(
+                    """
+                    INSERT INTO purchase_data (
+                        target_id, game_product_id, version, seller_name, deal_rate, region,
+                        stock, sales_unit, line_quantity, line_stock_amount, line_total,
+                        price, currency, offer_url, crawled_at
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    )
+                    """,
+                    [(target_id, product_id, version, item.get("seller_name") or "",
+                      item["deal_rate"], item["region"], item["stock"], item["sales_unit"],
+                      item["line_quantity"], item["line_stock_amount"], item["line_total"],
+                      item["price"], "CNY", item.get("offer_url") or "", now)
+                     for item in items],
+                )
+            market = {
+                "url": target["url"],
+                "product_id": product_id,
+                "category": target.get("category") or "",
+                "region": region or (items[0]["region"] if items else ""),
+                "interval": int(target.get("crawl_interval") or 30),
+                "sampled_at": started_at.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            cur.execute(
+                """
+                INSERT INTO crawl_notify
+                    (crawl_target_id, version, crawled_count, purchase_market, purchase_sampled_at, status, crawled_at, created_at, updated_at)
+                VALUES (%s,%s,%s,%s,%s,0,NOW(),NOW(),NOW())
+                """,
+                (target_id, version, len(items), json.dumps(market, ensure_ascii=False), started_at),
+            )
+        conn.commit()
+        return version
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
