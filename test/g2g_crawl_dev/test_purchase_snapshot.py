@@ -58,22 +58,14 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertIn("task_type=2（收货）", self.output.getvalue())
 
-    async def test_purchase_passes_each_targets_limit_as_an_integer(self):
-        for value, expected in [(10, 10), ("10", 10), (30, 30), ("015", 15)]:
+    async def test_purchase_always_requests_twenty_even_for_older_tasks(self):
+        for value in [10, "30", 0, None]:
             with self.subTest(value=value):
                 target = dict(purchase_target(), limit=value)
                 self.source.return_value = []
                 saved, failed, *_ = await crawl_from_db.crawl_target(self.session, 0, target, 1)
                 self.assertEqual((saved, failed), (0, False))
-                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=expected)
-
-    async def test_invalid_purchase_limit_fails_before_fetch_or_write(self):
-        for value in (0, 9, None, "", -1, "-1", "1.0", 1.5, True):
-            with self.subTest(value=value):
-                result = await crawl_from_db.crawl_target(self.session, 0, dict(purchase_target(), limit=value), 1)
-                self.assertEqual(result, (0, True, None, None))
-        self.source.assert_not_awaited()
-        self.database.save_purchase_snapshot.assert_not_called()
+                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=20)
 
     async def test_failed_fetch_leaves_no_snapshot(self):
         self.source.side_effect = RuntimeError("取价失败")

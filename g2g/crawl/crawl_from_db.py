@@ -1529,15 +1529,10 @@ async def crawl_target(session, idx, target, total):
     used_g2g_page = False
     try:
         if task_type == "2":
-            limit = target.get("limit", 20)
-            if isinstance(limit, str) and limit.isascii() and limit.isdecimal():
-                limit = int(limit)
-            if type(limit) is not int or limit < 10:
-                raise ValueError("收货 limit 必须为不少于10的整数")
             started_wall, started_mono = time.time(), monotonic()
             crawl_started_at = datetime.fromtimestamp(started_wall).replace(microsecond=0)
             with timed_stage("DD373 收货报价"):
-                items = await dd373.scrape_purchase_offers(url, route_cache=session.dd373_routes, limit=limit)
+                items = await dd373.scrape_purchase_offers(url, route_cache=session.dd373_routes, limit=20)
             route = session.dd373_routes.get(url)
             region = route[1] if route else ""
             version = db.save_purchase_snapshot(target, items, crawl_started_at, region=region)
