@@ -4,13 +4,14 @@ LOG_DIR="/www/wwwroot/game_crawl/logs"
 LOG_FILE="$LOG_DIR/crawl.log"
 ENV_FILE="/www/wwwroot/game_crawl/.env.prod"
 
-# 系统环境变量优先；未设置时只解析 .env.prod 的 worker 数，不执行配置内容。
-WORKER_COUNT=${CRAWL_WORKER_COUNT-}
-if [ "${CRAWL_WORKER_COUNT+x}" != x ]; then
-    WORKER_COUNT=1
-    if [ -f "$ENV_FILE" ]; then
-        WORKER_COUNT=$(awk '
-            /^[[:space:]]*(export[[:space:]]+)?CRAWL_WORKER_COUNT[[:space:]]*=/ {
+# 在父进程一次确定分组；只读取指定配置项，不执行 .env.prod。
+worker_setting() {
+    local key=$1 default=$2
+    if [[ ${!key+x} ]]; then
+        echo "${!key}"
+    elif [[ -f "$ENV_FILE" ]]; then
+        awk -v key="$key" -v fallback="$default" '
+            $0 ~ "^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=" {
                 value = $0
                 sub(/^[^=]*=[[:space:]]*/, "", value)
                 sub(/\r$/, "", value)
@@ -21,17 +22,25 @@ if [ "${CRAWL_WORKER_COUNT+x}" != x ]; then
                     substr(value, length(value), 1) == quote) {
                     value = substr(value, 2, length(value) - 2)
                 }
-                worker_count = value
-                found = 1
+                fallback = value
             }
-            END { print found ? worker_count : 1 }
-        ' "$ENV_FILE") || exit 2
+            END { print fallback }
+        ' "$ENV_FILE"
+    else
+        echo "$default"
     fi
-fi
+}
+WORKER_COUNT=$(worker_setting CRAWL_WORKER_COUNT 1) || exit 2
+PURCHASE_WORKERS=$(worker_setting CRAWL_PURCHASE_WORKERS 0) || exit 2
 if ! [[ "$WORKER_COUNT" =~ ^[1-9][0-9]*$ ]]; then
     echo "CRAWL_WORKER_COUNT 必须为正整数" >&2
     exit 2
 fi
+if ! [[ "$PURCHASE_WORKERS" =~ ^(0|[1-9][0-9]*)$ ]] || (( PURCHASE_WORKERS >= WORKER_COUNT )); then
+    echo "CRAWL_PURCHASE_WORKERS 必须为小于总进程数的非负整数" >&2
+    exit 2
+fi
+competitor_workers=$((WORKER_COUNT - PURCHASE_WORKERS))
 
 mkdir -p "$LOG_DIR" || exit 1
 
@@ -71,7 +80,7 @@ if [ "$lock_exit" -ne 0 ]; then
 fi
 # 已取得运行锁，释放等待名额；后续子进程只继承运行锁。
 exec 8>&-
-log "开始爬虫调度窗口，进程数: $WORKER_COUNT"
+log "开始爬虫调度窗口，进程数: ${WORKER_COUNT}，收货专用: $PURCHASE_WORKERS"
 
 cd /www/wwwroot/game_crawl || {
     log "进入爬虫目录失败"
@@ -81,6 +90,19 @@ cd /www/wwwroot/game_crawl || {
 crawl_started_at=$SECONDS
 worker_pids=()
 for ((worker_index=0; worker_index<WORKER_COUNT; worker_index++)); do
+    group_args=()
+    shard_count=$WORKER_COUNT
+    shard_index=$worker_index
+    if (( PURCHASE_WORKERS > 0 )); then
+        if (( worker_index < competitor_workers )); then
+            group_args=(--task-type 1)
+            shard_count=$competitor_workers
+        else
+            group_args=(--task-type 2)
+            shard_count=$PURCHASE_WORKERS
+            shard_index=$((worker_index - competitor_workers))
+        fi
+    fi
     worker_log="$LOG_DIR/crawl_worker_${worker_index}.log"
     display_number=$((90 + worker_index))
     xvfb_log="$LOG_DIR/xvfb_worker_${worker_index}.log"
@@ -92,7 +114,7 @@ for ((worker_index=0; worker_index<WORKER_COUNT; worker_index++)); do
     /www/wwwroot/game_crawl/venv/bin/python -u \
     -m tools.crawl_from_db \
     --scheduled \
-    --worker-count "$WORKER_COUNT" --worker-index "$worker_index" \
+    --worker-count "$shard_count" --worker-index "$shard_index" "${group_args[@]}" \
     >> "$worker_log" 2>&1 &
     worker_pids+=("$!")
     log "启动 worker=${worker_index}，DISPLAY=自动分配（起始:${display_number}），PID=$!，日志: ${worker_log}，Xvfb日志: ${xvfb_log}"

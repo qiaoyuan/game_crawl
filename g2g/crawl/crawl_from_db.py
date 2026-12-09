@@ -1610,10 +1610,10 @@ async def crawl_target(session, idx, target, total):
             await session.park_g2g_page()
 
 
-async def run(worker_index: int = 0, worker_count: int = 1):
+async def run(worker_index: int = 0, worker_count: int = 1, task_type=None):
     """兼容一次性执行；生产脚本使用 run_scheduled。"""
     run_started = perf_counter()
-    targets = db.get_pending_targets(worker_index, worker_count)
+    targets = db.get_pending_targets(worker_index, worker_count, task_type)
     print(
         f"[*] crawl_server={config.CRAWL_SERVER}, worker {worker_index + 1}/{worker_count}: "
         f"从数据库读取到 {len(targets)} 个爬取目标"
@@ -1637,7 +1637,8 @@ async def run(worker_index: int = 0, worker_count: int = 1):
 class RepeatingSchedule:
     """最早到期优先；仅供一个串行 worker 使用，互斥仍由启动脚本负责。"""
 
-    def __init__(self, worker_index, worker_count, run_seconds):
+    def __init__(self, worker_index, worker_count, run_seconds, task_type=None):
+        self.task_type = task_type
         self.worker_index = worker_index
         self.worker_count = worker_count
         self.ends_at = monotonic() + run_seconds
@@ -1649,7 +1650,7 @@ class RepeatingSchedule:
 
     def refresh(self):
         # 每次读取使用短连接；next_target 在查询失败期间暂停使用旧快照。
-        targets = db.get_pending_targets(self.worker_index, self.worker_count)
+        targets = db.get_pending_targets(self.worker_index, self.worker_count, self.task_type)
         now, wall_now = monotonic(), time.time()
         previous_ids = set(self.states)
         states = {}
@@ -1722,16 +1723,16 @@ class RepeatingSchedule:
         print(f"  -> target_id={state['target']['id']} 下次最早约 {remaining:.1f} 秒后执行", flush=True)
 
 
-async def run_scheduled(worker_index=0, worker_count=1, run_seconds=None):
+async def run_scheduled(worker_index=0, worker_count=1, run_seconds=None, task_type=None):
     """有界驻留：窗口内各分片独立调度，结束后释放所有资源供下次启动。"""
     if run_seconds is None:
         run_seconds = config.CRAWL_WORKER_RUN_SECONDS
     if run_seconds < 0:
         raise ValueError("run_seconds 不能小于 0")
     if run_seconds == 0:
-        return await run(worker_index, worker_count)
+        return await run(worker_index, worker_count, task_type)
     started = perf_counter()
-    schedule = RepeatingSchedule(worker_index, worker_count, run_seconds)
+    schedule = RepeatingSchedule(worker_index, worker_count, run_seconds, task_type)
     total_saved = failed_count = attempted = 0
     print(f"[*] crawl_server={config.CRAWL_SERVER}, worker {worker_index + 1}/{worker_count}: "
           f"独立调度窗口 {run_seconds} 秒，默认周期 30 秒，任务刷新 5 秒", flush=True)
@@ -1756,6 +1757,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="从数据库分片爬取目标")
     parser.add_argument("--worker-count", type=int, default=1, help="总进程数，默认 1")
     parser.add_argument("--worker-index", type=int, default=0, help="当前进程编号，从 0 开始")
+    parser.add_argument("--task-type", type=int, choices=(1, 2), help="仅领取指定用途：1 竞品，2 收货")
     parser.add_argument("--scheduled", action="store_true", help="窗口内独立按到期时间调度并复用浏览器")
     args = parser.parse_args(argv)
     if args.worker_count < 1:
@@ -1768,7 +1770,7 @@ def parse_args(argv=None):
 def main():
     args = parse_args()
     entrypoint = run_scheduled if args.scheduled else run
-    return asyncio.run(entrypoint(args.worker_index, args.worker_count))
+    return asyncio.run(entrypoint(args.worker_index, args.worker_count, task_type=args.task_type))
 
 
 if __name__ == "__main__":

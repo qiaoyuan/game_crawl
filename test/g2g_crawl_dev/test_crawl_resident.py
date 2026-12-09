@@ -69,6 +69,39 @@ class CrawlResidentTests(unittest.TestCase):
 
         return fetch
 
+    def test_slow_purchase_does_not_delay_competitor_group(self):
+        async def exercise():
+            purchase_started = asyncio.Event()
+            release_purchase = asyncio.Event()
+            starts = []
+
+            def pending(index, count, task_type):
+                self.assertEqual((index, count), (0, 1))
+                return [self.target(152 if task_type == 1 else 95, interval=60)]
+
+            async def fetch(session, idx, target, total):
+                started = self.clock.elapsed
+                if target["id"] == 95:
+                    purchase_started.set()
+                    await release_purchase.wait()
+                else:
+                    await purchase_started.wait()
+                    starts.append(started)
+                return 1, False, self.clock.base + started, started
+
+            with self.environment(pending, fetch):
+                purchase = asyncio.create_task(crawl_from_db.run_scheduled(0, 1, 121, task_type=2))
+                await purchase_started.wait()
+                try:
+                    self.assertEqual(await crawl_from_db.run_scheduled(0, 1, 121, task_type=1), 0)
+                    self.assertEqual(starts, [0, 60, 120])
+                    self.assertFalse(purchase.done())
+                finally:
+                    release_purchase.set()
+                    await purchase
+
+        asyncio.run(exercise())
+
     def test_overdue_slow_target_does_not_starve_other_targets(self):
         targets = [self.target(18), self.target(24), self.target(26)]
         with self.environment(lambda *_: targets, self.fetcher({18: 35, 24: 1, 26: 1})):
@@ -84,7 +117,7 @@ class CrawlResidentTests(unittest.TestCase):
             self.assertEqual(asyncio.run(crawl_from_db.run_scheduled(1, 2, 95)), 0)
         self.assertEqual(self.starts, [(25, 0), (25, 30), (25, 60), (25, 90)])
         self.assertGreater(query.call_count, 4)
-        self.assertEqual(query.call_args.args, (1, 2))
+        self.assertEqual(query.call_args.args, (1, 2, None))
         self.assertEqual(self.clock.elapsed, 95)
 
     def test_new_window_uses_stored_start_for_zero_and_positive_intervals(self):
@@ -155,7 +188,7 @@ class CrawlResidentTests(unittest.TestCase):
     def test_zero_window_delegates_to_oneshot_and_cli_defaults_to_oneshot(self):
         with patch.object(crawl_from_db, "run", new_callable=AsyncMock, return_value=7) as once:
             self.assertEqual(asyncio.run(crawl_from_db.run_scheduled(1, 2, 0)), 7)
-        once.assert_awaited_once_with(1, 2)
+        once.assert_awaited_once_with(1, 2, None)
         self.assertFalse(crawl_from_db.parse_args([]).scheduled)
         self.assertTrue(crawl_from_db.parse_args(["--scheduled"]).scheduled)
 
@@ -251,7 +284,7 @@ class CrawlResidentTests(unittest.TestCase):
             seen_sessions.append(current)
             return await fetch(current, *args)
 
-        with self.environment(lambda index, count: [self.target(25)], record_session):
+        with self.environment(lambda index, count, task_type: [self.target(25)], record_session):
             with patch.object(crawl_from_db, "CrawlSession", return_value=session) as factory:
                 self.assertEqual(asyncio.run(crawl_from_db.run_scheduled(1, 2, 65)), 0)
         self.assertEqual(self.starts, [(25, 0), (25, 30), (25, 60)])

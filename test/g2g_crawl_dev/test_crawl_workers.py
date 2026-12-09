@@ -54,6 +54,50 @@ class CrawlWorkerTests(unittest.TestCase):
                     self.assertEqual(shards[0] | shards[1], expected)
                     self.assertFalse(shards[0] & shards[1])
 
+    def test_split_groups_cover_each_active_local_target_once(self):
+        with sqlite3.connect(":memory:") as database:
+            database.execute("CREATE TABLE crawl_target (id INTEGER, task_type INTEGER, "
+                             "status INTEGER, deleted_at TEXT, crawl_server INTEGER)")
+            database.executemany("INSERT INTO crawl_target VALUES (?,?,1,NULL,1)",
+                                 [(i, 1 if i <= 6 else 2) for i in range(1, 13)])
+            database.execute("INSERT INTO crawl_target VALUES (13,2,0,NULL,1),"
+                             "(14,1,1,'deleted',1),(15,1,1,NULL,2)")
+            seen = []
+            with patch.object(config, "CRAWL_SERVER", 1):
+                for purpose, shards in [(1, 2), (2, 3)]:
+                    for index in range(shards):
+                        with patch.object(db, "get_connection") as connect:
+                            cursor = connect.return_value.cursor.return_value.__enter__.return_value
+                            db.get_pending_targets(index, shards, purpose)
+                            sql, params = cursor.execute.call_args.args
+                        rows = database.execute(sql.replace("%s", "?"), params).fetchall()
+                        self.assertTrue(all(row[1] == purpose and row[0] % shards == index for row in rows))
+                        seen.extend(row[0] for row in rows)
+            self.assertEqual(sorted(seen), list(range(1, 13)))
+
+    def test_launcher_assigns_group_local_indexes_and_validates_purchase_count(self):
+        launcher = (Path(__file__).resolve().parents[2] / "run_crawl_and_consume.sh").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            self.install_cleanup_runtime(directory)
+            root = Path(directory)
+            script = launcher.replace("/www/wwwroot/game_crawl", directory)
+            script = script.replace("/usr/bin/xvfb-run", "fake_worker").replace("/usr/bin/flock", "fake_flock")
+            prelude = 'fake_flock() { return 0; }\nfake_worker() { echo "$*" >> events; }\n'
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("CRAWL_WORKER_COUNT", "CRAWL_PURCHASE_WORKERS")}
+            (root / ".env.prod").write_text("CRAWL_WORKER_COUNT=5\nCRAWL_PURCHASE_WORKERS=3\n")
+            args = ["bash", "-c", prelude + script]
+            subprocess.run(args, cwd=root, env=env, check=True, capture_output=True, timeout=5)
+            calls = [line.split("--scheduled ")[1] for line in (root / "events").read_text().splitlines()]
+            self.assertCountEqual(calls, [f"--worker-count {n} --worker-index {i} --task-type {t}"
+                                          for t, n in [(1, 2), (2, 3)] for i in range(n)])
+            for invalid in ["5", "6", "-1", "abc", ""]:
+                result = subprocess.run(args, cwd=root, env=dict(env, CRAWL_PURCHASE_WORKERS=invalid),
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("CRAWL_PURCHASE_WORKERS", result.stderr)
+            self.assertEqual(len((root / "events").read_text().splitlines()), 5)
+
     def test_invalid_shard_rejected_before_database_access(self):
         for index, count in [(0, 0), (-1, 2), (2, 2)]:
             with self.subTest(index=index, count=count):
@@ -72,7 +116,7 @@ class CrawlWorkerTests(unittest.TestCase):
         with patch.object(db, "get_pending_targets", return_value=[]) as targets:
             with patch.object(crawl_from_db, "async_playwright") as browser:
                 self.assertEqual(asyncio.run(crawl_from_db.run(1, 2)), 0)
-                targets.assert_called_once_with(1, 2)
+                targets.assert_called_once_with(1, 2, None)
                 browser.assert_not_called()
 
     def test_launcher_defaults_to_one_and_skips_locked_round(self):

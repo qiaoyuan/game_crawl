@@ -20,19 +20,21 @@ def get_connection():
     )
 
 
-def get_pending_targets(worker_index: int = 0, worker_count: int = 1) -> list:
+def get_pending_targets(worker_index: int = 0, worker_count: int = 1, task_type=None) -> list:
     """只领取本机 crawl_server 的目标，再按 ID 分片；worker_index 从 0 开始。"""
     if worker_count < 1 or not 0 <= worker_index < worker_count:
         raise ValueError("worker_count 必须为正数，worker_index 必须在 [0, worker_count) 内")
+    filters = "status = 1 AND deleted_at IS NULL AND crawl_server = %s AND MOD(id, %s) = %s"
+    params = (config.CRAWL_SERVER, worker_count, worker_index)
+    if task_type is not None:
+        if task_type not in (1, 2):
+            raise ValueError("task_type 必须为竞品 1 或收货 2")
+        filters += " AND task_type = %s"
+        params += (task_type,)
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM crawl_target "
-                "WHERE status = 1 AND deleted_at IS NULL "
-                "AND crawl_server = %s AND MOD(id, %s) = %s ORDER BY id",
-                (config.CRAWL_SERVER, worker_count, worker_index),
-            )
+            cur.execute(f"SELECT * FROM crawl_target WHERE {filters} ORDER BY id", params)
             return cur.fetchall()
     finally:
         conn.close()
