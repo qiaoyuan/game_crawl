@@ -17,6 +17,16 @@ def is_supplier_url(url):
     return bool(SUPPLIER_PATH.fullmatch(urlsplit(url).path))
 
 
+def purchase_type(url, crawl_type=None):
+    """旧收货任务按 URL 兼容，新任务显式分流且不允许错用接口。"""
+    inferred = 3 if is_supplier_url(url) else 2
+    if crawl_type in (None, 0, "0", 1, "1"):
+        return inferred
+    if crawl_type not in (2, "2", 3, "3") or int(crawl_type) != inferred:
+        raise ValueError("DD373 收货爬虫类型与链接不匹配")
+    return int(crawl_type)
+
+
 def parse_dd373_url(url: str):
     parts = urlsplit(url)
     match = LIST_PATH.fullmatch(parts.path)

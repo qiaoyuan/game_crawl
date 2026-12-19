@@ -9,7 +9,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from g2g import config
-from g2g.crawl.dd373_route import dd373_result, is_supplier_url, resolve_dd373_route
+from g2g.crawl.dd373_route import dd373_result, purchase_type, resolve_dd373_route
 
 
 # 官方《查询带比例商品信息》第 3 节，对应有“立即购买”按钮的普通商品。
@@ -156,7 +156,8 @@ async def _add_deal_rates(url, source_rows, offers):
     print(f"[*] DD373 成交率匹配 {matched}/{len(offers)} 条", flush=True)
 
 
-async def scrape_purchase_offers(url, route_cache=None, limit=0):
+async def scrape_purchase_offers(url, route_cache=None, limit=0, *, crawl_type=None):
+    supplier = purchase_type(url, crawl_type) == 3
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise ValueError("收货 limit 必须为非负整数")
     if route_cache is not None and url in route_cache:
@@ -165,7 +166,6 @@ async def scrape_purchase_offers(url, route_cache=None, limit=0):
         params, region = await resolve_dd373_route(url, _get_json)
         if route_cache is not None:
             route_cache[url] = (params, region)
-    supplier = is_supplier_url(url)
     if supplier:
         limit = 3
     if limit > 0:

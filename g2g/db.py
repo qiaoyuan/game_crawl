@@ -100,6 +100,9 @@ def increment_version(target_id: int) -> int:
 
 def save_purchase_snapshot(target: dict, items: list, started_at: datetime, region: str = "") -> int:
     """原子保存收货快照。抓取期间任务已变更或其他 worker 已保存时放弃本批。"""
+    from g2g.crawl.dd373_route import purchase_type
+
+    mode = purchase_type(target["url"], target.get("crawl_type"))
     previous_version = int(target.get("version") or 0)
     version = previous_version + 1
     target_id = target["id"]
@@ -120,7 +123,8 @@ def save_purchase_snapshot(target: dict, items: list, started_at: datetime, regi
             )
             # 旧表没有 limit。锁定后读当前值，避免期间加列或调整上限时提交旧快照。
             current = cur.fetchone()
-            if current is None or int(current.get("limit", 0)) != int(target.get("limit", 0)):
+            if (current is None or int(current.get("limit", 0)) != int(target.get("limit", 0))
+                    or int(current.get("crawl_type") or 0) != int(target.get("crawl_type") or 0)):
                 raise RuntimeError("收货任务配置或版本已变更，丢弃本轮结果")
             cur.execute("UPDATE crawl_target SET version = %s, last_crawl_at = %s WHERE id = %s",
                         (version, started_at, target_id))
@@ -142,6 +146,7 @@ def save_purchase_snapshot(target: dict, items: list, started_at: datetime, regi
                      for item in items],
                 )
             market = {
+                "crawl_type": mode,
                 "url": target["url"],
                 "product_id": product_id,
                 "category": target.get("category") or "",

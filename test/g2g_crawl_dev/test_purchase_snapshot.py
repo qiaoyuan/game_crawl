@@ -52,7 +52,7 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
                 target = dict(purchase_target(), task_type=task_type)
                 saved, failed, wall, _ = await crawl_from_db.crawl_target(self.session, 0, target, 1)
                 self.assertEqual((saved, failed, target["version"]), (1, False, 8))
-                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=20)
+                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=20, crawl_type=2)
                 self.database.save_purchase_snapshot.assert_called_with(
                     target, self.source.return_value, datetime.fromtimestamp(wall).replace(microsecond=0), region="",
                 )
@@ -60,11 +60,11 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_supplier_requests_three_even_if_task_has_old_limit(self):
         url = "https://www.dd373.com/s-3hcpqw-bwgvrk-6kjtkd-0-0-0-8rknmp-0-0-receive-0-0-1-0-0-0.html"
-        target = dict(purchase_target(), url=url, limit=20)
+        target = dict(purchase_target(), url=url, limit=20, crawl_type="3")
         self.source.return_value = [purchase_row()] * 3
         saved, failed, *_ = await crawl_from_db.crawl_target(self.session, 0, target, 1)
         self.assertEqual((saved, failed), (3, False))
-        self.source.assert_awaited_once_with(url, route_cache=self.session.dd373_routes, limit=3)
+        self.source.assert_awaited_once_with(url, route_cache=self.session.dd373_routes, limit=3, crawl_type=3)
 
     async def test_retail_always_requests_twenty_even_for_older_tasks(self):
         for value in [10, "30", 0, None]:
@@ -73,7 +73,15 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
                 self.source.return_value = []
                 saved, failed, *_ = await crawl_from_db.crawl_target(self.session, 0, target, 1)
                 self.assertEqual((saved, failed), (0, False))
-                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=20)
+                self.source.assert_awaited_with(target["url"], route_cache=self.session.dd373_routes, limit=20, crawl_type=2)
+
+    async def test_mismatched_or_unknown_modes_never_fetch_or_write(self):
+        for mode in (3, "3", 7):
+            target = dict(purchase_target(), crawl_type=mode)
+            result = await crawl_from_db.crawl_target(self.session, 0, target, 1)
+            self.assertTrue(result[1])
+        self.source.assert_not_awaited()
+        self.database.save_purchase_snapshot.assert_not_called()
 
     async def test_failed_fetch_leaves_no_snapshot(self):
         self.source.side_effect = RuntimeError("取价失败")
@@ -119,7 +127,7 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, (0, True, None, None))
         self.assertIn("task_type=2（收货）", self.output.getvalue())
         self.assertIn("DD373 散客或供货商列表原始链接", self.output.getvalue())
-        self.source.assert_awaited_once_with(target["url"], route_cache=self.session.dd373_routes, limit=20)
+        self.source.assert_awaited_once_with(target["url"], route_cache=self.session.dd373_routes, limit=20, crawl_type=2)
         request.assert_not_awaited()
         self.database.save_purchase_snapshot.assert_not_called()
 
@@ -162,7 +170,7 @@ class PurchaseTransactionTests(unittest.TestCase):
         self.assertIn("INSERT INTO crawl_notify", notify.args[0])
         self.assertEqual(notify.args[1][:3], (8, 8, 0))
         self.assertEqual(json.loads(notify.args[1][3]), {
-            "url": purchase_target()["url"], "product_id": 13, "category": "物品",
+            "crawl_type": 2, "url": purchase_target()["url"], "product_id": 13, "category": "物品",
             "region": "欧服/魔族/测试服", "interval": 30, "sampled_at": "2026-12-01 11:15:30",
         })
         self.assertEqual(notify.args[1][4], started)
@@ -198,6 +206,13 @@ class PurchaseTransactionTests(unittest.TestCase):
                 self.connection.rollback.assert_called_once()
                 self.connection.commit.assert_not_called()
                 self.connection.close.assert_called_once()
+
+    def test_changed_purchase_type_rolls_back(self):
+        self.cursor.fetchone.return_value = dict(purchase_target(), crawl_type=3)
+        with self.assertRaises(RuntimeError):
+            db.save_purchase_snapshot(dict(purchase_target(), crawl_type=2), [], datetime.now())
+        self.connection.rollback.assert_called_once()
+        self.assertEqual(self.cursor.execute.call_count, 1)
 
     def test_changed_purchase_limit_is_checked_under_lock_before_version_or_rows(self):
         for original, current, changed in [

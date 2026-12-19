@@ -43,13 +43,13 @@ description: 维护本项目 G2G/ELD 竞品及 DD373 收货数据库任务爬虫
 
 ## DD373 收货数据
 
-- 任务用途 `task_type` 与竞品的加强选项 `crawl_type` 独立。用途 1 为竞品（缺少字段时的默认值），2 为收货，两者支持数字字符串；未知值报错。每个目标的开始日志同时打印 target_id、game_product_id、task_type 的值和中文用途、category。后台同一产品可分别绑定一个未删除的竞品任务和一个收货任务。收货优先按任务用途进入 DD373 报价入口，即使旧分类写了「物品」也只验证 DD373 列表链接。竞品任务若带 DD373 分类或 DD373 域名，会在递增版本和启动浏览器前报配置错误。收货走同一服务器分片和调度，跳过竞品店铺过滤、加强与改价通知，写入收货通知用于保底价计算。
+- 先按 task_type 选择用途，再读取 crawl_type。竞品 0 默认、1 店铺加强，收货 2 散客、3 供货商。旧收货 0/1 或缺失类型按 URL 识别；显式类型与链接不符或未知时拒绝采集。用途 1 为竞品（缺少字段时的默认值），2 为收货，两者支持数字字符串；未知值报错。每个目标的开始日志同时打印 target_id、game_product_id、task_type 的值和中文用途、category。后台同一产品可分别绑定一个未删除的竞品任务和一个收货任务。收货优先按任务用途进入 DD373 报价入口，即使旧分类写了「物品」也只验证 DD373 列表链接。竞品任务若带 DD373 分类或 DD373 域名，会在递增版本和启动浏览器前报配置错误。收货走同一服务器分片和调度，跳过竞品店铺过滤、加强与改价通知，写入收货通知用于保底价计算。
 - 散客收货链接采用 `https://www.dd373.com/s-<游戏>-c-<商品类型>-<区服层级...>.html`，要求具体区服且没有查询参数或片段。根据 [DD373 官方游戏目录](https://kf.dd373.com/helpdetail/e5675fb48f6a42e4a59ae5712b132965.html) 取得游戏、游戏币类型与各层级的 ID 和名称，按父级和短码逐级核对，末级须无下属区服；名称以目录为准。用 GameId、GameOtherId（按顺序以下划线拼接）及 GameShopTypeId 匿名查询 [普通商品比例接口](https://kf.dd373.com/helpdetail/dc862c7b70d74880968d2386e544b5bf.html) 的 `ApiGetShopList`。采集的是站内「立即购买」卖方报价，适用于后台核算收货成本。每个 worker 在当前运行窗口按完整 URL 复用已核实的目录映射；不同 URL 分开解析，退出时释放。报价每轮通过标准 HTTP 请求读取一次，不翻页，无需 Cookie 或浏览器。
-- 供货商按原始 receive 首页链接识别，游戏后五个区服位去除末尾的 0，再读取商品类型，复用散客目录核验。调用官方比例接口第 5 节 ApiGetNeedShopList，limit=3，接口可能多返回，解析前只截取前三条，单价须为非递增。amount 为总收货数量，直接作为 stock 和 line_quantity，singleprice 为单价，line_stock_amount 与 line_total 同为数量乘单价舍入到分。无散客成交率补全。ERP 依据通知冻结 URL 取前三条按数量加权，不足三条保留原价，详见 docs/dd373-purchase-market.md。
+- 供货商使用原始 receive 首页链接，游戏后五个区服位去除末尾的 0，再读取商品类型，复用散客目录核验。调用官方比例接口第 5 节 ApiGetNeedShopList，limit=3，接口可能多返回，解析前只截取前三条，单价须为非递增。amount 为总收货数量，直接作为 stock 和 line_quantity，singleprice 为单价，line_stock_amount 与 line_total 同为数量乘单价舍入到分。无散客成交率补全。ERP 依据通知冻结 URL 取前三条按数量加权，不足三条保留原价，详见 docs/dd373-purchase-market.md。
 - 散客每轮固定请求 20 条并按接口原序取前 20 条解析。既有任务保存的 limit 不影响请求大小。
 - 散客 `sales_unit` 为 1 个接口单位（如 1 万基纳），`price` 取 singleprice 的人民币单价；`line_quantity` 取每件数量 amount，库存 `stock = number × amount`，库存人民币金额 `line_stock_amount = number × 接口整件价 price`。新快照的 `line_total` 按入库库存与单价相乘，四舍五入到分；库存保留 4 位，单价保留 8 位。使用 Decimal。历史快照保留原值。接口缺少成交率、店铺名和详情链接，默认分别保存 NULL、空串、空串。
 - 启用 `DD373_FETCH_DEAL_RATES` 后，入选报价有可匹配商品编号时额外匿名 GET 当前列表一次。商品编号须在完整的 API 响应中唯一，再按入选商品的 shopno 匹配网页行，仅读取同一行显示的成交率。HTML 中有成交率且唯一匹配才写入；未展示、无匹配、网页不可用或要求验证时保留 NULL，由后台显示为「—」。网页只能补全当页可匹配的商品，不能扩大 API 的报价范围或覆盖价格库存。
-- 抓取成功后在一个事务内推进目标版本、写本轮开始时间、按接口返回顺序插入该产品与版本的全部收货行。同一任务、同一版本内按 purchase_data.id 升序即可还原接口顺序。完成通知的 purchase_market JSON 冻结 URL、产品、分类、目录区服、正常间隔和开始时间，供后台按版本并行试算。先部署后台字段迁移，规格见 docs/dd373-purchase-market.md。提交前锁定目标行，核对原版本、产品、URL、本机服务器、收货用途、条数上限和启用/未删除状态。竞争写入、任务条件改变、写入或解析失败均不提交本批；接口双重成功且明确返回空数组时可提交零行版本。目录或报价 API 的 HTTP 或 JSON 失败不回退网页。
+- 抓取成功后在一个事务内推进目标版本、写本轮开始时间、按接口返回顺序插入该产品与版本的全部收货行。同一任务、同一版本内按 purchase_data.id 升序即可还原接口顺序。完成通知的 purchase_market JSON 冻结有效 crawl_type、URL、产品、分类、目录区服、正常间隔和开始时间，供后台按版本并行试算。先部署后台字段迁移，规格见 docs/dd373-purchase-market.md。提交前锁定目标行，核对原版本、产品、URL、本机服务器、收货用途、crawl_type、条数上限和启用/未删除状态。竞争写入、任务条件改变、写入或解析失败均不提交本批；接口双重成功且明确返回空数组时可提交零行版本。目录或报价 API 的 HTTP 或 JSON 失败不回退网页。
 - 现有数据库由关联后台迁移：先执行 `sql/alter_crawl_target_add_task_type.sql`（原库已有 active_game_product_id 及唯一索引），再执行 `sql/purchase_data.sql`，部署支持用途分流的 worker 后再启用收货任务。已有收货表的数据库执行后台 `sql/alter_crawl_target_add_limit.sql` 后由收货链接决定条数。无需新增环境变量。后台菜单与角色按后台权限同步规范处理。
 
 ## 任务、分片与快照

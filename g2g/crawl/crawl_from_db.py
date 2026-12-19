@@ -1532,8 +1532,12 @@ async def crawl_target(session, idx, target, total):
             started_wall, started_mono = time.time(), monotonic()
             crawl_started_at = datetime.fromtimestamp(started_wall).replace(microsecond=0)
             with timed_stage("DD373 收货报价"):
-                limit = 3 if dd373.is_supplier_url(url) else 20
-                items = await dd373.scrape_purchase_offers(url, route_cache=session.dd373_routes, limit=limit)
+                mode = dd373.purchase_type(url, target.get("crawl_type"))
+                limit = 3 if mode == 3 else 20
+                print(f"  -> DD373 {'供货商' if mode == 3 else '散客'}，采集前 {limit} 条", flush=True)
+                items = await dd373.scrape_purchase_offers(
+                    url, route_cache=session.dd373_routes, limit=limit, crawl_type=mode,
+                )
             route = session.dd373_routes.get(url)
             region = route[1] if route else ""
             version = db.save_purchase_snapshot(target, items, crawl_started_at, region=region)
