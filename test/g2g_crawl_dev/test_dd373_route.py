@@ -55,3 +55,10 @@ class DD373RouteTests(unittest.IsolatedAsyncioTestCase):
                        URL.replace("-eu-faction-server", ""), URL.replace("-c-", "-x-")):
             with self.subTest(target=target), self.assertRaises(ValueError):
                 parse_dd373_url(target)
+
+    def test_supplier_matches_retail_and_rejects_gaps(self):
+        url = "https://www.dd373.com/s-3hcpqw-bwgvrk-6kjtkd-0-0-0-8rknmp-0-0-receive-0-0-1-0-0-0.html"
+        self.assertEqual(parse_dd373_url(url), parse_dd373_url("https://www.dd373.com/s-3hcpqw-c-8rknmp-bwgvrk-6kjtkd.html"))
+        for bad in (url.replace("bwgvrk", "0"), url.replace("-1-", "-2-"), url + "?sort=1"):
+            with self.assertRaises(ValueError):
+                parse_dd373_url(bad)

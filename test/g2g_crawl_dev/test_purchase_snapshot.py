@@ -58,7 +58,15 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertIn("task_type=2（收货）", self.output.getvalue())
 
-    async def test_purchase_always_requests_twenty_even_for_older_tasks(self):
+    async def test_supplier_requests_three_even_if_task_has_old_limit(self):
+        url = "https://www.dd373.com/s-3hcpqw-bwgvrk-6kjtkd-0-0-0-8rknmp-0-0-receive-0-0-1-0-0-0.html"
+        target = dict(purchase_target(), url=url, limit=20)
+        self.source.return_value = [purchase_row()] * 3
+        saved, failed, *_ = await crawl_from_db.crawl_target(self.session, 0, target, 1)
+        self.assertEqual((saved, failed), (3, False))
+        self.source.assert_awaited_once_with(url, route_cache=self.session.dd373_routes, limit=3)
+
+    async def test_retail_always_requests_twenty_even_for_older_tasks(self):
         for value in [10, "30", 0, None]:
             with self.subTest(value=value):
                 target = dict(purchase_target(), limit=value)
@@ -110,7 +118,7 @@ class PurchaseRouteTests(unittest.IsolatedAsyncioTestCase):
             result = await crawl_from_db.crawl_target(self.session, 0, target, 1)
         self.assertEqual(result, (0, True, None, None))
         self.assertIn("task_type=2（收货）", self.output.getvalue())
-        self.assertIn("DD373 普通商品列表原始链接", self.output.getvalue())
+        self.assertIn("DD373 散客或供货商列表原始链接", self.output.getvalue())
         self.source.assert_awaited_once_with(target["url"], route_cache=self.session.dd373_routes, limit=20)
         request.assert_not_awaited()
         self.database.save_purchase_snapshot.assert_not_called()

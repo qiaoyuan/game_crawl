@@ -187,3 +187,28 @@ class PurchaseLimitTests(unittest.IsolatedAsyncioTestCase):
             rows = await dd373.scrape_purchase_offers("listing", {"listing": ({}, "A")}, limit=5)
             self.assertEqual(rows, [])
             fetch.assert_not_called()
+
+
+class SupplierTests(unittest.IsolatedAsyncioTestCase):
+    url = "https://www.dd373.com/s-3hcpqw-bwgvrk-6kjtkd-0-0-0-8rknmp-0-0-receive-0-0-1-0-0-0.html"
+
+    async def test_supplier_only_uses_first_three_and_total_amount(self):
+        params = {"GameId": "game", "GameOtherId": "a_b", "GameShopTypeId": "coin"}
+        rows = [dict(unit="个", amount="150", singleprice=x, maxamount="50") for x in ("2", "1.5", "1")]
+        with patch.object(dd373, "_get_json", AsyncMock(return_value=response(*rows, {}))) as get, \
+                patch.object(dd373, "_add_deal_rates", AsyncMock()) as rates:
+            offers = await dd373.scrape_purchase_offers(self.url, {self.url: (params, "一区")}, limit=20)
+        get.assert_awaited_once_with(dd373.SUPPLIER_API, dict(params, limit=3))
+        rates.assert_not_awaited()
+        self.assertEqual([item["price"] for item in offers], [2, Decimal("1.5"), 1])
+        self.assertEqual(offers[1]["stock"], 150)
+        self.assertEqual(offers[1]["line_total"], 225)
+        self.assertEqual(offers[1]["line_stock_amount"], 225)
+
+    def test_short_empty_invalid_and_unsorted(self):
+        row = dict(unit="个", amount="100", singleprice="1")
+        for rows in ([], [row], [row, row]):
+            self.assertEqual(len(dd373.parse_shop_offers(response(*rows), "一区", supplier=True)), len(rows))
+        for bad in (dict(row, amount="0"), dict(row, singleprice="2"), {}):
+            with self.assertRaises(ValueError):
+                dd373.parse_shop_offers(response(row, bad), "一区", supplier=True)

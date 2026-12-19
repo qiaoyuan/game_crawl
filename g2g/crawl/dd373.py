@@ -1,4 +1,4 @@
-"""从 DD373 公布的普通商品比例接口读取用于收货的卖方报价。"""
+"""从 DD373 公布的比例接口读取散客或供货商报价。"""
 
 import asyncio
 import re
@@ -9,10 +9,11 @@ import requests
 from bs4 import BeautifulSoup
 
 from g2g import config
-from g2g.crawl.dd373_route import dd373_result, resolve_dd373_route
+from g2g.crawl.dd373_route import dd373_result, is_supplier_url, resolve_dd373_route
 
 
 # 官方《查询带比例商品信息》第 3 节，对应有“立即购买”按钮的普通商品。
+SUPPLIER_API = "https://goods.dd373.com/Api/Receive/UserCenter/ApiGetNeedShopList"
 SHOP_LIST_API = "https://goods.dd373.com/Api/Goods/UserCenter/ApiGetShopList"
 
 
@@ -57,7 +58,7 @@ def _stored_decimal(value, scale, multiplier=Decimal(1)):
         return stored
 
 
-def parse_shop_offers(payload, region, *, limit=0):
+def parse_shop_offers(payload, region, *, limit=0, supplier=False):
     rows = dd373_result(payload)
     if not isinstance(rows, list):
         raise ValueError("DD373 缺少商品列表")
@@ -67,7 +68,7 @@ def parse_shop_offers(payload, region, *, limit=0):
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("unit"), str) or not row["unit"].strip():
             raise ValueError("DD373 商品缺少销售单位")
-        lots = _positive_amount(row, "number")
+        lots = Decimal(1) if supplier else _positive_amount(row, "number")
         if lots != lots.to_integral_value():
             raise ValueError("DD373 发布件数必须为整数")
         quantity = _positive_amount(row, "amount")
@@ -75,7 +76,9 @@ def parse_shop_offers(payload, region, *, limit=0):
         unit_price = _stored_decimal(_positive_amount(row, "singleprice"), 8)
         if not stock or not unit_price:
             raise ValueError("DD373 库存或销售单价舍入后为零")
-        bundle_price = _positive_amount(row, "price")
+        if supplier and offers and unit_price > offers[-1]["price"]:
+            raise ValueError("DD373 供货商报价未按单价降序排列")
+        total = _stored_decimal(stock, 2, unit_price)
         offers.append({
             "seller_name": "",
             "deal_rate": None,
@@ -85,8 +88,8 @@ def parse_shop_offers(payload, region, *, limit=0):
             "price": unit_price,
             "currency": "CNY",
             "line_quantity": quantity,
-            "line_stock_amount": _stored_decimal(bundle_price, 2, lots),
-            "line_total": _stored_decimal(stock, 2, unit_price),
+            "line_stock_amount": total if supplier else _stored_decimal(_positive_amount(row, "price"), 2, lots),
+            "line_total": total,
             "offer_url": "",
         })
     return offers
@@ -162,11 +165,14 @@ async def scrape_purchase_offers(url, route_cache=None, limit=0):
         params, region = await resolve_dd373_route(url, _get_json)
         if route_cache is not None:
             route_cache[url] = (params, region)
+    supplier = is_supplier_url(url)
+    if supplier:
+        limit = 3
     if limit > 0:
         params = {**params, "limit": limit}
-    payload = await _get_json(SHOP_LIST_API, params)
+    payload = await _get_json(SUPPLIER_API if supplier else SHOP_LIST_API, params)
     # 平台可能返回更多报价，按原序在解析单价、库存之前应用任务上限。
-    offers = parse_shop_offers(payload, region, limit=limit)
-    if config.DD373_FETCH_DEAL_RATES and offers:
+    offers = parse_shop_offers(payload, region, limit=limit, supplier=supplier)
+    if not supplier and config.DD373_FETCH_DEAL_RATES and offers:
         await _add_deal_rates(url, dd373_result(payload), offers)
     return offers

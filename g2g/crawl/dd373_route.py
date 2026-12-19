@@ -8,12 +8,30 @@ CATALOG = "https://game.dd373.com"
 LIST_PATH = re.compile(r"/s-([a-z0-9]+)-c-([a-z0-9]+)-([a-z0-9]+(?:-[a-z0-9]+)*)\.html", re.ASCII)
 
 
+SUPPLIER_PATH = re.compile(
+    r"/s-([a-z0-9]+)-([a-z0-9]+(?:-[a-z0-9]+){4})-([a-z0-9]+)-0-0-receive-0-0-1-0-0-0\.html"
+)
+
+
+def is_supplier_url(url):
+    return bool(SUPPLIER_PATH.fullmatch(urlsplit(url).path))
+
+
 def parse_dd373_url(url: str):
     parts = urlsplit(url)
     match = LIST_PATH.fullmatch(parts.path)
+    supplier = SUPPLIER_PATH.fullmatch(parts.path)
     if (parts.scheme != "https" or parts.netloc.lower() != "www.dd373.com"
-            or parts.query or parts.fragment or not match):
-        raise ValueError("请使用含商品类型和区服的 DD373 普通商品列表原始链接")
+            or parts.query or parts.fragment or not (match or supplier)):
+        raise ValueError("请使用含商品类型和区服的 DD373 散客或供货商列表原始链接")
+    if supplier:
+        game, region, goods = supplier.groups()
+        codes = region.split("-")
+        while codes and codes[-1] == "0":
+            codes.pop()
+        if not codes or "0" in codes or goods == "0" or game == "0":
+            raise ValueError("DD373 供货商链接缺少游戏、商品或连续区服")
+        return game, goods, codes
     game, goods, region = match.groups()
     return game, goods, region.split("-")
 
@@ -45,7 +63,7 @@ async def _region_children(get_json, parent):
 
 
 async def resolve_dd373_route(url, get_json):
-    """逐级核对目录归属。返回 ApiGetShopList 参数及后台区服展示名称。"""
+    """逐级核对目录归属。返回报价参数及后台区服展示名称。"""
     game_code, goods_code, region_codes = parse_dd373_url(url)
     games = dd373_result(await get_json(CATALOG + "/api/game/list", {}))
     game_id = _entry(games, game_code, "Identify")["Id"]
