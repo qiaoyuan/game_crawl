@@ -69,6 +69,18 @@ class CrawlResidentTests(unittest.TestCase):
 
         return fetch
 
+    def test_first_purchase_precedes_backlog_once_and_honors_interval_or_retry(self):
+        for fails, second in [(False, 60), (True, 30.5)]:
+            with self.subTest(fails=fails):
+                self.clock = FakeClock()
+                self.starts = []
+                old = dict(self.target(1, 300, -900), task_type=2)
+                new = dict(self.target(2, 60), task_type="2")
+                with self.environment(lambda *_: [old, new],
+                                      self.fetcher(failures={2} if fails else set())):
+                    asyncio.run(crawl_from_db.run_scheduled(0, 1, second + 1, task_type=2))
+                self.assertEqual(self.starts, [(2, 0), (1, 0.5), (2, second)])
+
     def test_slow_purchase_does_not_delay_competitor_group(self):
         async def exercise():
             purchase_started = asyncio.Event()

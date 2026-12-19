@@ -1679,8 +1679,12 @@ class RepeatingSchedule:
                     due = local_due
                 else:
                     due = max(due, local_due)
-            state.update(target=target, idx=idx, interval=interval,
-                         due=max(due, state["retry_at"]))
+            due = max(due, state["retry_at"])
+            # 窗口换代会重置 first_due。旧任务持续积压时，为新收货任务保留首次机会。
+            if (str(target.get("task_type")) == "2" and not target.get("last_crawl_at")
+                    and "success_mono" not in state and not state["retry_at"]):
+                due = float("-inf")
+            state.update(target=target, idx=idx, interval=interval, due=due)
             states[target_id] = state
         self.states, self.total = states, len(targets)
         self.refresh_at = now + 5
